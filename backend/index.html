@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#4338ca">
+  <title>PDF MetaSearch</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #f5f7fb; }
+    .source-pill { border: 1px solid #dbe2ea; border-radius: 999px; padding: .3rem .65rem; font-size: .75rem; }
+    .source-pill.error { border-color: #fecaca; color: #b91c1c; background: #fef2f2; }
+  </style>
+</head>
+<body class="min-h-screen text-slate-800">
+<main class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
+  <header class="mb-8">
+    <div class="text-sm font-semibold tracking-widest text-indigo-600 uppercase">Metabuscador</div>
+    <h1 class="mt-2 text-3xl sm:text-4xl font-bold tracking-tight">PDF MetaSearch</h1>
+    <p class="mt-3 text-slate-600 max-w-3xl">Buscá documentos por título en motores web, repositorios académicos, archivos digitales y documentación técnica.</p>
+  </header>
+
+  <form id="searchForm" class="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200">
+    <label for="titleInput" class="block text-sm font-semibold mb-2">Título del documento</label>
+    <div class="flex flex-col sm:flex-row gap-3">
+      <input id="titleInput" required minlength="2" maxlength="250"
+        placeholder="Ej.: The Structure of Scientific Revolutions"
+        class="flex-1 rounded-xl border border-slate-300 px-4 py-3 outline-none focus:ring-2 focus:ring-indigo-500">
+      <button id="searchButton" type="submit"
+        class="rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold px-6 py-3">
+        Buscar PDFs
+      </button>
+    </div>
+    <div class="mt-3 flex items-center gap-2 text-sm text-slate-500">
+      <span id="spinner" class="hidden h-4 w-4 rounded-full border-2 border-indigo-200 border-t-indigo-600 animate-spin"></span>
+      <span id="statusText">Listo para buscar.</span>
+    </div>
+  </form>
+
+  <section class="mt-6">
+    <div class="flex flex-wrap gap-2 items-center">
+      <span class="text-sm font-semibold mr-1">Mostrar:</span>
+      <button type="button" class="filter-btn rounded-full px-4 py-2 text-sm bg-indigo-600 text-white" data-filter="Todos">Todos</button>
+      <button type="button" class="filter-btn rounded-full px-4 py-2 text-sm bg-white border border-slate-200" data-filter="Repositorio">Repositorios</button>
+      <button type="button" class="filter-btn rounded-full px-4 py-2 text-sm bg-white border border-slate-200" data-filter="Web">Web</button>
+      <select id="sourceFilter" class="ml-0 sm:ml-auto rounded-full px-3 py-2 text-sm bg-white border border-slate-200">
+        <option value="Todos">Todas las fuentes</option>
+      </select>
+    </div>
+  </section>
+
+  <section class="mt-5">
+    <div class="flex justify-between items-center mb-3">
+      <h2 class="font-bold text-lg">Fuentes consultadas</h2>
+      <span id="totalCount" class="text-sm text-slate-500">0 resultados</span>
+    </div>
+    <div id="sourceCounts" class="flex flex-wrap gap-2"></div>
+  </section>
+
+  <section id="results" class="mt-7 grid gap-3">
+    <div class="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center text-slate-500">
+      Los resultados aparecerán acá.
+    </div>
+  </section>
+  <p id="footnote" class="mt-6 text-xs leading-relaxed text-slate-500"></p>
+  <footer class="mt-10 pt-5 border-t border-slate-200 text-xs text-slate-400">PDF MetaSearch · Fuentes públicas · Los enlaces dependen de la disponibilidad de cada proveedor.</footer>
+</main>
+
+<script>
+const form = document.getElementById('searchForm');
+const input = document.getElementById('titleInput');
+const button = document.getElementById('searchButton');
+const spinner = document.getElementById('spinner');
+const statusText = document.getElementById('statusText');
+const resultsEl = document.getElementById('results');
+const countsEl = document.getElementById('sourceCounts');
+const totalEl = document.getElementById('totalCount');
+const sourceFilter = document.getElementById('sourceFilter');
+const footnote = document.getElementById('footnote');
+let allResults = [];
+let activeType = 'Todos';
+
+function safeText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  }[c]));
+}
+function setBusy(busy) {
+  button.disabled = busy;
+  spinner.classList.toggle('hidden', !busy);
+  if (busy) statusText.textContent = 'Consultando fuentes en paralelo…';
+}
+function renderCounts(sources) {
+  countsEl.innerHTML = '';
+  sourceFilter.innerHTML = '<option value="Todos">Todas las fuentes</option>';
+  Object.entries(sources || {}).forEach(([name, info]) => {
+    const pill = document.createElement('span');
+    pill.className = 'source-pill' + (info.error ? ' error' : ' bg-white');
+    pill.textContent = name + ': ' + info.count + (info.error ? ' · error' : '');
+    pill.title = info.error || (info.count + ' resultados');
+    countsEl.appendChild(pill);
+    const option = document.createElement('option');
+    option.value = name;
+    option.textContent = name;
+    sourceFilter.appendChild(option);
+  });
+}
+function renderResults() {
+  const selectedSource = sourceFilter.value;
+  const filtered = allResults.filter(item =>
+    (activeType === 'Todos' || item.tipo === activeType) &&
+    (selectedSource === 'Todos' || item.fuente === selectedSource)
+  );
+  totalEl.textContent = filtered.length + ' resultado' + (filtered.length === 1 ? '' : 's');
+  if (!filtered.length) {
+    resultsEl.innerHTML = '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500">No hay resultados para estos filtros.</div>';
+    return;
+  }
+  resultsEl.innerHTML = filtered.map(item => `
+    <article class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center gap-4">
+      <div class="flex-1 min-w-0">
+        <div class="flex flex-wrap gap-2 mb-2">
+          <span class="text-xs font-semibold rounded-full bg-indigo-50 text-indigo-700 px-2.5 py-1">${safeText(item.fuente)}</span>
+          <span class="text-xs rounded-full bg-slate-100 text-slate-600 px-2.5 py-1">${safeText(item.tipo)}</span>
+          ${item.anio ? `<span class="text-xs rounded-full bg-slate-100 text-slate-600 px-2.5 py-1">${safeText(item.anio)}</span>` : ''}
+        </div>
+        <h3 class="font-semibold text-slate-900 break-words">${safeText(item.titulo)}</h3>
+        ${item.autores ? `<p class="mt-1 text-sm text-slate-500">${safeText(item.autores)}</p>` : ''}
+        <p class="mt-2 text-xs text-slate-400 break-all">${safeText(item.url_pdf)}</p>
+      </div>
+      <a href="${safeText(item.url_pdf)}" target="_blank" rel="noopener noreferrer"
+         class="shrink-0 text-center rounded-xl bg-slate-900 hover:bg-slate-700 text-white text-sm font-semibold px-4 py-3">
+        Abrir / Descargar PDF ↗
+      </a>
+    </article>
+  `).join('');
+}
+document.querySelectorAll('.filter-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    activeType = btn.dataset.filter;
+    document.querySelectorAll('.filter-btn').forEach(b => {
+      b.className = 'filter-btn rounded-full px-4 py-2 text-sm bg-white border border-slate-200';
+    });
+    btn.className = 'filter-btn rounded-full px-4 py-2 text-sm bg-indigo-600 text-white';
+    renderResults();
+  });
+});
+sourceFilter.addEventListener('change', renderResults);
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const titulo = input.value.trim();
+  if (titulo.length < 2) return;
+  setBusy(true);
+  resultsEl.innerHTML = '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500">Buscando en las fuentes disponibles…</div>';
+  countsEl.innerHTML = '';
+  try {
+    const response = await fetch('/api/search', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({titulo})
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'No se pudo completar la búsqueda.');
+    allResults = data.results || [];
+    renderCounts(data.sources || {});
+    sourceFilter.value = 'Todos';
+    activeType = 'Todos';
+    document.querySelector('[data-filter="Todos"]').click();
+    footnote.textContent = data.nota || '';
+    statusText.textContent = 'Búsqueda finalizada para: “' + titulo + '”.';
+    if (!allResults.length) {
+      resultsEl.innerHTML = '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500">No se encontraron enlaces PDF que superen los filtros. Probá con un título más corto o alternativo.</div>';
+    }
+  } catch (error) {
+    resultsEl.innerHTML = '<div class="bg-red-50 border border-red-200 rounded-2xl p-5 text-red-700">' + safeText(error.message) + '</div>';
+    statusText.textContent = 'La búsqueda no pudo completarse.';
+  } finally {
+    setBusy(false);
+  }
+});
+</script>
+</body>
+</html>
