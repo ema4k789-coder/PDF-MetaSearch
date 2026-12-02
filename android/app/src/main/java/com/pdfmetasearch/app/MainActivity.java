@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private static final String PREFS = "pdfmetasearch";
     private static final String KEY_URL = "backend_url";
+    private static final String DEFAULT_BACKEND_URL = "https://pdf-metasearch-api-ttrw.onrender.com";
 
     @Override
     public void onCreate(Bundle state) {
@@ -64,9 +65,10 @@ public class MainActivity extends Activity {
         root.addView(webView, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
 
-        String saved = prefs.getString(KEY_URL, "");
-        if (saved.isEmpty()) showBackendDialog();
-        else loadBackend(saved);
+        String saved = prefs.getString(KEY_URL, DEFAULT_BACKEND_URL);
+        if (saved == null || saved.trim().isEmpty()) saved = DEFAULT_BACKEND_URL;
+        prefs.edit().putString(KEY_URL, saved).apply();
+        loadBackend(saved);
     }
 
     private void showBackendDialog() {
